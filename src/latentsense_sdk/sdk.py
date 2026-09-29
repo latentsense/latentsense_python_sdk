@@ -1,5 +1,6 @@
 import os
 import asyncio
+import warnings
 
 import requests
 from typing import List, Optional, Any, Union, Tuple, IO, Dict, Type, TypeVar
@@ -785,6 +786,31 @@ class ApiClient:
         return results
 
 
+def _resolve_config(
+    value: Optional[str], env_var: str, label: str, placeholder: str
+) -> str:
+    if value is not None:
+        source = "the constructor argument"
+        resolved = value
+    else:
+        source = f"the {env_var} environment variable"
+        resolved = os.environ.get(env_var) or ""
+    resolved = resolved.strip()
+
+    if not resolved:
+        raise ValueError(
+            f"{label} is missing. Pass it to LatentSenseClient(...) or set "
+            f"the {env_var} environment variable."
+        )
+    if resolved == placeholder:
+        warnings.warn(
+            f"{label} is still set to the placeholder value {placeholder!r} "
+            f"in {source}. Requests will fail with a 401 until you use your "
+            f"real {label.lower()}."
+        )
+    return resolved
+
+
 class SessionCore:
     def __init__(
         self,
@@ -792,17 +818,12 @@ class SessionCore:
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
     ):
-        self.project_id = project_id or os.environ.get("LST_PROJECT_ID")
-        self.api_key = api_key or os.environ.get("LST_API_KEY")
-
-        if not self.project_id:
-            raise ValueError(
-                "Project ID must be provided or set as LST_PROJECT_ID environment variable."
-            )
-        if not self.api_key:
-            raise ValueError(
-                "API key must be provided or set as LST_API_KEY environment variable."
-            )
+        self.project_id = _resolve_config(
+            project_id, "LST_PROJECT_ID", "Project ID", "your-project-id"
+        )
+        self.api_key = _resolve_config(
+            api_key, "LST_API_KEY", "API key", "your-api-key"
+        )
 
         self.base_url = base_url or os.environ.get(
             "LST_API_BASE_URL", "https://controller.latentsense.com"
