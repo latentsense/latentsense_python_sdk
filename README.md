@@ -52,8 +52,6 @@ from latentsense_sdk import LatentSenseClient
 # os.environ["LST_PROJECT_ID"] = "your-project-id"
 # os.environ["LST_API_KEY"] = "your-api-key"
 
-client = LatentSenseClient()
-
 async def rx_map_example():
     in_memory_file = ("report.txt", "This is a report about Jane Smith.")
     rx_map_results = await client.runs.create_rx_map(files=[in_memory_file])
@@ -72,6 +70,8 @@ async def redaction_example():
         print(f"Redacted text: {result.redacted}")
         
 if __name__ == '__main__':
+    client = LatentSenseClient()
+    
     asyncio.run(rx_map_example())
     asyncio.run(redaction_example())
 
