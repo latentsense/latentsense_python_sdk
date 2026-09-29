@@ -32,6 +32,29 @@ Corpora = Union[
 ResponseModelT = TypeVar("ResponseModelT", bound=BaseModel)
 
 
+def _raise_for_status(response: requests.Response, context: str) -> None:
+    if response.ok:
+        return
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    detail = ""
+    if isinstance(body, dict):
+        detail = body.get("detail") or body.get("message") or ""
+    elif isinstance(body, str):
+        detail = body
+    if not detail:
+        detail = response.text.strip()[:500]
+
+    message = f"{context} failed with HTTP {response.status_code}"
+    if detail:
+        message += f": {detail}"
+    if response.status_code in (401, 403):
+        message += " Check that your project ID and API key are correct."
+    raise requests.HTTPError(message, response=response)
+
+
 class LatentSenseClient:
     """
     A Python client for the LatentSense Interactive API.
@@ -74,7 +97,7 @@ class LatentSenseClient:
         response = self.session.requests_session.post(
             endpoint, params=params, json=graph_info
         )
-        response.raise_for_status()
+        _raise_for_status(response, "Sending Rex message")
         return AiRexMessage.model_validate(response.json())
 
 
@@ -193,7 +216,7 @@ class RunsClient(BaseRunsClient):
         run_resp = self.session.requests_session.post(
             f"{self.session.base_url}{endpoint_path}", json=run_payload
         )
-        run_resp.raise_for_status()
+        _raise_for_status(run_resp, f"Requesting run from {endpoint_path}")
         run_id = run_resp.json()["run_id"]
         return run_id
 
@@ -224,7 +247,7 @@ class RunsClient(BaseRunsClient):
                     data=field_json,
                     files=files_dict,
                 )  # todo, on expiry, fetch new presigned_post and retry
-                upload_res.raise_for_status()
+                _raise_for_status(upload_res, f"Uploading file {filename!r}")
         return upload_prefixes
 
     def _initiate_upload(
@@ -236,7 +259,7 @@ class RunsClient(BaseRunsClient):
             f"{self.session.base_url}/projects/{self.session.project_id}/uploads",
             json={"name": corpus_name},
         )
-        upload_resp.raise_for_status()
+        _raise_for_status(upload_resp, "Initiating upload")
         upload_data = InitiateUploadResponse(**upload_resp.json())
         return upload_data
 
@@ -246,7 +269,7 @@ class RunsClient(BaseRunsClient):
             status_resp = self.session.requests_session.get(
                 f"{self.session.base_url}/runs/{run_id}"
             )
-            status_resp.raise_for_status()
+            _raise_for_status(status_resp, f"Checking status of run {run_id}")
             status_data = status_resp.json()
             if status_data["status"] == "complete":
                 break
@@ -263,7 +286,7 @@ class RunsClient(BaseRunsClient):
         results: List[ResponseModelT] = []
         for key, url in output_file_urls.items():
             file_resp = requests.get(url)
-            file_resp.raise_for_status()
+            _raise_for_status(file_resp, f"Downloading results for run {run_id}")
             results.extend(
                 extract_tar_zst_results(file_resp.content, run_id, response_model)
             )
@@ -309,7 +332,7 @@ class SmallRunsClient(BaseRunsClient):
                 files=multipart_payload,
                 data=data_payload,
             )
-            json_response.raise_for_status()
+            _raise_for_status(json_response, "Creating rx-map")
             run_id = json_response.json()["run_id"]
 
             return await self._wait_for_small_run_result(
@@ -351,7 +374,7 @@ class SmallRunsClient(BaseRunsClient):
                 files=multipart_payload,
                 data=data,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Getting salient relationships")
             run_id = response.json()["run_id"]
 
             return await self._wait_for_small_run_result(
@@ -394,7 +417,7 @@ class SmallRunsClient(BaseRunsClient):
                 data=data_payload,
                 files=multipart_payload,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Redacting by relevance")
             run_id = response.json()["run_id"]
 
             return await self._wait_for_small_run_result(
@@ -430,7 +453,7 @@ class SmallRunsClient(BaseRunsClient):
                 url=endpoint,
                 files=multipart_payload,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Redacting PII")
             run_id = response.json()["run_id"]
 
             return await self._wait_for_small_run_result(
@@ -452,7 +475,7 @@ class SmallRunsClient(BaseRunsClient):
             if res.status_code == 202:
                 await asyncio.sleep(5)
                 continue
-            res.raise_for_status()
+            _raise_for_status(res, f"Fetching result for run {run_id}")
             return [response_model.model_validate(obj) for obj in res.json()]
 
     def _prepare_payload(self, **file_parts) -> Tuple[List[Tuple[str, str]], List[IO]]:
@@ -545,7 +568,7 @@ class ApiClient:
         }
         params = {k: v for k, v in params.items() if v is not None}
         response = self.session.requests_session.get(endpoint, params=params)
-        response.raise_for_status()
+        _raise_for_status(response, "Listing runs")
         return RunsPageAndTotal.model_validate(response.json())
 
     def get_run_results(self, run_id: str) -> List[
@@ -558,7 +581,7 @@ class ApiClient:
     ]:
         endpoint = f"{self.session.base_url}/api/runs/{run_id}/results"
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(response, f"Fetching results for run {run_id}")
         results = []
         for item in response.json():
             if "redacted" in item:
@@ -581,13 +604,13 @@ class ApiClient:
         if corpus_id is not None:
             params["corpus_id"] = corpus_id
         response = self.session.requests_session.post(endpoint, params=params)
-        response.raise_for_status()
+        _raise_for_status(response, "Initiating upload")
         return InitiateUploadResponse.model_validate(response.json())
 
     def get_run_status(self, run_id: str) -> RunDisplay:
         endpoint = f"{self.session.base_url}/runs/{run_id}"
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(response, f"Fetching status for run {run_id}")
         return RunDisplay.model_validate(response.json())
 
     def redact_relevance(
@@ -602,14 +625,14 @@ class ApiClient:
             },
         }
         response = self.session.requests_session.post(endpoint, json=payload)
-        response.raise_for_status()
+        _raise_for_status(response, "Creating redact-relevance run")
         return RunCreationResponse.model_validate(response.json())
 
     def redact_pii(self, input_prefix: str) -> RunCreationResponse:
         endpoint = f"{self.session.base_url}/runs/redact-pii"
         payload = {"input_prefix": input_prefix}
         response = self.session.requests_session.post(endpoint, json=payload)
-        response.raise_for_status()
+        _raise_for_status(response, "Creating redact-pii run")
         return RunCreationResponse.model_validate(response.json())
 
     def relationships_discovery(
@@ -621,7 +644,7 @@ class ApiClient:
             "parameters": {"concepts": concepts} if concepts is not None else {},
         }
         response = self.session.requests_session.post(endpoint, json=payload)
-        response.raise_for_status()
+        _raise_for_status(response, "Creating relationships-discovery run")
         return RunCreationResponse.model_validate(response.json())
 
     def rx_map(
@@ -633,7 +656,7 @@ class ApiClient:
             "parameters": {"concepts": concepts} if concepts is not None else {},
         }
         response = self.session.requests_session.post(endpoint, json=payload)
-        response.raise_for_status()
+        _raise_for_status(response, "Creating rx-map run")
         return RunCreationResponse.model_validate(response.json())
 
     def small_redact_relevance(
@@ -649,7 +672,7 @@ class ApiClient:
             response = self.session.requests_session.post(
                 endpoint, files=multipart_payload, data=data
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Creating small redact-relevance run")
             return RunCreationResponse.model_validate(response.json())
         finally:
             for f in opened_files:
@@ -662,7 +685,9 @@ class ApiClient:
             f"{self.session.base_url}/runs/small/{run_id}/result/redact-relevance"
         )
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(
+            response, f"Fetching small redact-relevance result for run {run_id}"
+        )
         return [
             RedactionFileAnalysisWithOriginal.model_validate(item)
             for item in response.json()
@@ -677,7 +702,7 @@ class ApiClient:
             response = self.session.requests_session.post(
                 endpoint, files=multipart_payload
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Creating small redact-pii run")
             return RunCreationResponse.model_validate(response.json())
         finally:
             for f in opened_files:
@@ -688,7 +713,9 @@ class ApiClient:
     ) -> List[RedactionFileAnalysisWithOriginal]:
         endpoint = f"{self.session.base_url}/runs/small/{run_id}/result/redact-pii"
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(
+            response, f"Fetching small redact-pii result for run {run_id}"
+        )
         return [
             RedactionFileAnalysisWithOriginal.model_validate(item)
             for item in response.json()
@@ -706,7 +733,7 @@ class ApiClient:
             response = self.session.requests_session.post(
                 endpoint, files=multipart_payload, data=data
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Creating small relationships-discovery run")
             return RunCreationResponse.model_validate(response.json())
         finally:
             for f in opened_files:
@@ -717,7 +744,9 @@ class ApiClient:
     ) -> List[RelsFileAnalysisWithOriginal]:
         endpoint = f"{self.session.base_url}/runs/small/{run_id}/result/relationships-discovery"
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(
+            response, f"Fetching small relationships-discovery result for run {run_id}"
+        )
         return [
             RelsFileAnalysisWithOriginal.model_validate(item)
             for item in response.json()
@@ -737,7 +766,7 @@ class ApiClient:
             response = self.session.requests_session.post(
                 endpoint, files=multipart_payload, data=data
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Creating small rx-map run")
             return RunCreationResponse.model_validate(response.json())
         finally:
             for f in opened_files:
@@ -748,7 +777,9 @@ class ApiClient:
     ) -> List[ReasonerXFileAnalysisWithOriginal]:
         endpoint = f"{self.session.base_url}/runs/small/{run_id}/result/rx-map"
         response = self.session.requests_session.get(endpoint)
-        response.raise_for_status()
+        _raise_for_status(
+            response, f"Fetching small rx-map result for run {run_id}"
+        )
         return [
             ReasonerXFileAnalysisWithOriginal.model_validate(item)
             for item in response.json()
@@ -767,7 +798,7 @@ class ApiClient:
         response = self.session.requests_session.post(
             endpoint, params=params, json=graph_info
         )
-        response.raise_for_status()
+        _raise_for_status(response, "Sending Rex message")
         return AiRexMessage.model_validate(response.json())
 
     def get_rex_message(self, run_id: str) -> List[Union[RexMessage, AiRexMessage]]:
@@ -776,7 +807,7 @@ class ApiClient:
         )
         params = {"run_id": run_id}
         response = self.session.requests_session.get(endpoint, params=params)
-        response.raise_for_status()
+        _raise_for_status(response, f"Fetching Rex messages for run {run_id}")
         results = []
         for item in response.json():
             if item.get("type") == "ai":
