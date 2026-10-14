@@ -1,10 +1,14 @@
 import os
+from typing import List, Optional, Tuple, Union
+
 import pytest
 
 from dotenv import load_dotenv
 
 from latentsense_sdk import (
     ReasonerXFileAnalysisWithOriginal,
+    RunsClient,
+    SmallRunsClient,
     AiRexMessage,
     RelsFileAnalysisWithOriginal,
     RedactionFileAnalysisWithOriginal,
@@ -19,7 +23,7 @@ from latentsense_sdk import (
 # os.environ["LST_PROJECT_ID"] = "proj-456"
 # os.environ["LST_API_KEY"] = "test-api-key"
 
-load_dotenv(dotenv_path=".env-enterprise")
+load_dotenv(dotenv_path=".env")
 
 BASE_URL = os.environ.get("LST_API_BASE_URL")
 PROJECT_ID = os.environ.get("LST_PROJECT_ID")
@@ -34,6 +38,44 @@ def make_client():
     )
 
 
+RUNS_CLIENT_SELECTORS = {
+    "runs": lambda client: client.runs,
+    "small_runs": lambda client: client.small_runs,
+}
+
+SALES_CSV = (
+    "sales.csv",
+    "region,units_sold\nnorth,12331\nsouth,4157\nwest,33\neast,2154\n",
+)
+SALES_TXT = (
+    "about_sales.txt",
+    "Each region has a different number of units sold. The sold units are containers of peanut butter. Regions each belong to a single district.",
+)
+SALES_FILES = [SALES_CSV, SALES_TXT]
+
+
+@pytest.fixture
+def client() -> LatentSenseClient:
+    return make_client()
+
+
+@pytest.fixture(params=RUNS_CLIENT_SELECTORS.values(), ids=RUNS_CLIENT_SELECTORS.keys())
+def runs_client(
+    client: LatentSenseClient, request
+) -> Union[RunsClient, SmallRunsClient]:
+    return request.param(client)
+
+
+async def ask_rex(
+    client: LatentSenseClient,
+    files: List[Tuple[str, str]],
+    question: str,
+    concepts: Optional[List[str]] = None,
+) -> AiRexMessage:
+    rex_maps = await client.small_runs.create_rx_map(files=files, concepts=concepts)
+    return await client.create_rex_message(message=question, run_id=rex_maps[0].runId)
+
+
 TARGET_BYTES = None  # 1 * 1024 * 1024  # 1 Mb # None
 
 
@@ -46,11 +88,10 @@ def maybe_enlarge_text(text: str):
 
 
 @pytest.mark.asyncio
-async def test_create_rex_map_small():
-    client = make_client()
+async def test_create_rx_map(runs_client):
     sample_file = ("sample.txt", "This is a test file for Rex map creation.")
 
-    response = await client.small_runs.create_rx_map(
+    response = await runs_client.create_rx_map(
         files=[sample_file], concepts=["fruit", "loops"]
     )
 
@@ -61,64 +102,54 @@ async def test_create_rex_map_small():
 
 
 @pytest.mark.asyncio
-async def test_create_rex_map():
-    client = make_client()
-    sample_file = ("sample.txt", "This is a test file for Rex map creation.")
-
-    response = await client.runs.create_rx_map(
-        files=[sample_file], concepts=["fruit", "loops"]
-    )
-
-    assert isinstance(response, list)
-    # assert len(response) == 1
-    assert isinstance(response[0], ReasonerXFileAnalysisWithOriginal)
-    assert response[0].file.name.endswith("sample.txt")
-
-
-@pytest.mark.asyncio
-async def test_create_rex_map_comparison():
-    client = make_client()  # todo
-    sample_file = ("sample.txt", "This is a test file for Rex map creation.")
-
-    response = await client.runs.create_rx_map(
-        files=[sample_file], concepts=["fruit", "loops"]
-    )
-
-    assert isinstance(response, list)
-    # assert len(response) == 1
-    assert isinstance(response[0], ReasonerXFileAnalysisWithOriginal)
-    assert response[0].file.name.endswith("sample.txt")
-
-
-@pytest.mark.asyncio
-async def test_create_rex_message():
-    client = make_client()
+async def test_create_rex_message(client):
     sample_file = (
         "sample.txt",
         "This is a test file for Rex map creation. Apples are a type of fruit.",
     )
 
-    rex_map_response = await client.runs.create_rx_map_small(
-        files=[sample_file], concepts=["fruit"]
+    response = await ask_rex(
+        client,
+        files=[sample_file],
+        question="What is a type of fruit?",
+        concepts=["fruit"],
     )
-    run_id = rex_map_response[0].runId
-
-    message = "What is a type of fruit?"
-    response = await client.runs.create_rex_message(message=message, run_id=run_id)
 
     assert isinstance(response, AiRexMessage)
-    assert isinstance(response.text, str)
     assert len(response.text) > 0
 
 
 @pytest.mark.asyncio
-async def test_get_salient_relationships_small():
-    client = make_client()
+async def test_create_rx_map_from_csv(client):
+    response = await client.small_runs.create_rx_map(files=SALES_FILES)
+
+    assert isinstance(response[0], ReasonerXFileAnalysisWithOriginal)
+    assert response[0].file.name.endswith("sales.csv")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "question, expected_answer",
+    [
+        ("What is the mean of the units_sold column?", "4668.75"),
+    ],
+)
+async def test_rex_message_calculates_from_csv_column(
+    client, question: str, expected_answer: str
+):
+    response = await ask_rex(client, files=SALES_FILES, question=question)
+
+    assert isinstance(response, AiRexMessage)
+    assert expected_answer in response.text.replace(",", "").lower()
+
+
+@pytest.mark.asyncio
+async def test_get_salient_relationships(runs_client):
     sample_file = (
         "sample.txt",
         maybe_enlarge_text("This is a test file for salient relationships."),
     )
-    response = await client.small_runs.get_salient_relationships(
+    response = await runs_client.get_salient_relationships(
         files=[sample_file], intent_text="test"
     )
     assert isinstance(response, list)
@@ -128,24 +159,7 @@ async def test_get_salient_relationships_small():
 
 
 @pytest.mark.asyncio
-async def test_get_salient_relationships():
-    client = make_client()
-    sample_file = (
-        "sample.txt",
-        maybe_enlarge_text("This is a test file for salient relationships."),
-    )
-    response = await client.runs.get_salient_relationships(
-        files=[sample_file], intent_text="test"
-    )
-    assert isinstance(response, list)
-    # assert len(response) == 1
-    assert isinstance(response[0], RelsFileAnalysisWithOriginal)
-    assert response[0].file.name.endswith("sample.txt")
-
-
-@pytest.mark.asyncio
-async def test_redact_by_relevance_small():
-    client = make_client()
+async def test_redact_by_relevance(client):
     sample_file = (
         "sample.txt",
         maybe_enlarge_text("This is a test file for relevance redaction."),
@@ -160,47 +174,14 @@ async def test_redact_by_relevance_small():
 
 
 @pytest.mark.asyncio
-async def test_redact_by_relevance():
-    client = make_client()
-    sample_file = (
-        "sample.txt",
-        maybe_enlarge_text("This is a test file for relevance redaction."),
-    )
-    response = await client.runs.redact_by_relevance(
-        files=[sample_file], relevance_term="test", cutoff=0.5
-    )
-    assert isinstance(response, list)
-    # assert len(response) == 1
-    assert isinstance(response[0], RedactionFileAnalysisWithOriginal)
-    assert response[0].file.name.endswith("sample.txt")
-
-
-@pytest.mark.asyncio
-async def test_redact_pii_small():
-    client = make_client()
+async def test_redact_pii(runs_client):
     sample_file = (
         "sample.txt",
         maybe_enlarge_text(
             "This is a test file for PII redaction. My name is John Doe."
         ),
     )
-
-    response = await client.small_runs.redact_pii_small(files=[sample_file])
-    assert isinstance(response, list)
-    assert isinstance(response[0], RedactionFileAnalysisWithOriginal)
-    assert response[0].file.name.endswith("sample.txt")
-
-
-@pytest.mark.asyncio
-async def test_redact_pii():
-    client = make_client()
-    sample_file = (
-        "sample.txt",
-        maybe_enlarge_text(
-            "This is a test file for PII redaction. My name is John Doe."
-        ),
-    )
-    response = await client.runs.redact_pii(files=[sample_file])
+    response = await runs_client.redact_pii(files=[sample_file])
     assert isinstance(response, list)
     assert isinstance(response[0], RedactionFileAnalysisWithOriginal)
     assert response[0].file.name.endswith("sample.txt")
