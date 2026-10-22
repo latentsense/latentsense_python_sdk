@@ -1,11 +1,9 @@
-from typing import Optional
-
 from pydantic import BaseModel
 
 
 class FileDetail(BaseModel):
     path: str
-    category: Optional[str] = None
+    corpus_name: str = "unnamed_corpus"
 
 
 class Segment(BaseModel):
