@@ -201,6 +201,13 @@ def test_low_level_api():
     assert isinstance(runs_data, RunsPageAndTotal)
     assert isinstance(runs_data.runs, list)
 
+    # Test get rxmap runs
+    runs_data = client.api.get_runs_in_project(
+        filter_cog_name="knowledge_graph", page=1, rows_per_page=5
+    )
+    assert isinstance(runs_data, RunsPageAndTotal)
+    assert isinstance(runs_data.runs, list)
+
     # Test small_rx_map
     sample_file = ("sample.txt", "This is a test file for low-level Rex map creation.")
     rx_data = client.api.small_rx_map(files=[sample_file], concepts=["test"])

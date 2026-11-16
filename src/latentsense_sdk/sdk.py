@@ -164,6 +164,33 @@ class RunsClient(BaseRunsClient):
             response_model=RelsFileAnalysisWithOriginal,
         )
 
+    async def redact_by_relevance(
+        self, files: Corpora, relevance_term: str, sensitivity: float = 0.5
+    ) -> List[RedactionFileAnalysisWithOriginal]:
+        """
+        Removes information from documents that is relevant to a given term.
+
+        You can tune how much text is redacted with the `sensitivity` parameter. A value
+        closer to 0 will redact more, and a value closer to 1 will redact less.
+        This is a paid endpoint.
+
+        files: A list of files to be redacted. Each file can be a path (str)
+               or a (filename, content) tuple.
+        relevance_term: The concept, term, or phrase to redact.
+        sensitivity: A number between 0 and 1 where a lower number results in more redaction.
+        """
+        payload = {
+            "relevance_term": relevance_term,
+            "sensitivity": sensitivity,
+        }
+
+        return await self._run_multistage(
+            endpoint_path="/runs/redact-relevance",
+            files=files,
+            payload=payload,
+            response_model=RedactionFileAnalysisWithOriginal,
+        )
+
     async def redact_pii(
         self, files: Corpora
     ) -> List[RedactionFileAnalysisWithOriginal]:
@@ -238,30 +265,41 @@ class RunsClient(BaseRunsClient):
                 else:
                     filename, file_content = file_input
 
-                field_json = upload_data.presigned_post.fields.model_dump()
-                field_json["key"] = field_json["key"].replace("${filename}", filename)
-
-                files_dict = {"file": (filename, file_content)}
-                upload_res = requests.post(
-                    upload_data.presigned_post.url,
-                    data=field_json,
-                    files=files_dict,
-                )  # todo, on expiry, fetch new presigned_post and retry
+                upload_res = self._post_file_to_s3(upload_data, filename, file_content)
+                if upload_res.status_code == 403:
+                    # Presigned posts expire after 60 minutes; regenerate
+                    # for the same corpus and retry once.
+                    upload_data = self._initiate_upload(
+                        corpus_name=corpus_name, corpus_id=upload_data.corpus_id
+                    )
+                    upload_res = self._post_file_to_s3(
+                        upload_data, filename, file_content
+                    )
                 _raise_for_status(upload_res, f"Uploading file {filename!r}")
         return upload_prefixes
 
+    def _post_file_to_s3(
+        self, upload_data: InitiateUploadResponse, filename: str, file_content: bytes
+    ) -> requests.Response:
+        field_json = upload_data.presigned_post.fields.model_dump()
+        field_json["key"] = field_json["key"].replace("${filename}", filename)
+        return requests.post(
+            upload_data.presigned_post.url,
+            data=field_json,
+            files={"file": (filename, file_content)},
+        )
+
     def _initiate_upload(
-        self, corpus_name: Optional[str] = None
+        self, corpus_name: Optional[str] = None, corpus_id: Optional[str] = None
     ) -> InitiateUploadResponse:
         if not corpus_name:
             corpus_name = "corpus"
         upload_resp = self.session.requests_session.post(
             f"{self.session.base_url}/projects/{self.session.project_id}/uploads",
-            json={"name": corpus_name},
+            params={"name": corpus_name, "corpus_id": corpus_id},
         )
         _raise_for_status(upload_resp, "Initiating upload")
-        upload_data = InitiateUploadResponse(**upload_resp.json())
-        return upload_data
+        return InitiateUploadResponse.model_validate(upload_resp.json())
 
     async def _get_run_result(self, run_id: str) -> Dict[str, str]:
         while True:
@@ -614,11 +652,14 @@ class ApiClient:
         return RunDisplay.model_validate(response.json())
 
     def redact_relevance(
-        self, input_prefix: str, relevance_term: str, sensitivity: float = 0.5
+        self,
+        input_prefixes: List[str],
+        relevance_term: str,
+        sensitivity: float = 0.5,
     ) -> RunCreationResponse:
         endpoint = f"{self.session.base_url}/runs/redact-relevance"
         payload = {
-            "input_prefix": input_prefix,
+            "input_prefixes": input_prefixes,
             "parameters": {
                 "relevance_term": relevance_term,
                 "sensitivity": sensitivity,
@@ -628,19 +669,19 @@ class ApiClient:
         _raise_for_status(response, "Creating redact-relevance run")
         return RunCreationResponse.model_validate(response.json())
 
-    def redact_pii(self, input_prefix: str) -> RunCreationResponse:
+    def redact_pii(self, input_prefixes: List[str]) -> RunCreationResponse:
         endpoint = f"{self.session.base_url}/runs/redact-pii"
-        payload = {"input_prefix": input_prefix}
+        payload = {"input_prefixes": input_prefixes}
         response = self.session.requests_session.post(endpoint, json=payload)
         _raise_for_status(response, "Creating redact-pii run")
         return RunCreationResponse.model_validate(response.json())
 
     def relationships_discovery(
-        self, input_prefix: str, concepts: Optional[List[str]] = None
+        self, input_prefixes: List[str], concepts: Optional[List[str]] = None
     ) -> RunCreationResponse:
         endpoint = f"{self.session.base_url}/runs/relationships-discovery"
         payload = {
-            "input_prefix": input_prefix,
+            "input_prefixes": input_prefixes,
             "parameters": {"concepts": concepts} if concepts is not None else {},
         }
         response = self.session.requests_session.post(endpoint, json=payload)
@@ -648,11 +689,11 @@ class ApiClient:
         return RunCreationResponse.model_validate(response.json())
 
     def rx_map(
-        self, input_prefix: str, concepts: Optional[List[str]] = None
+        self, input_prefixes: List[str], concepts: Optional[List[str]] = None
     ) -> RunCreationResponse:
         endpoint = f"{self.session.base_url}/runs/rx-map"
         payload = {
-            "input_prefix": input_prefix,
+            "input_prefixes": input_prefixes,
             "parameters": {"concepts": concepts} if concepts is not None else {},
         }
         response = self.session.requests_session.post(endpoint, json=payload)
@@ -777,9 +818,7 @@ class ApiClient:
     ) -> List[ReasonerXFileAnalysisWithOriginal]:
         endpoint = f"{self.session.base_url}/runs/small/{run_id}/result/rx-map"
         response = self.session.requests_session.get(endpoint)
-        _raise_for_status(
-            response, f"Fetching small rx-map result for run {run_id}"
-        )
+        _raise_for_status(response, f"Fetching small rx-map result for run {run_id}")
         return [
             ReasonerXFileAnalysisWithOriginal.model_validate(item)
             for item in response.json()

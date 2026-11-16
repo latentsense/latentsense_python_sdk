@@ -1,6 +1,6 @@
 [project]
 name = "latentsense-sdk"
-version = "1.0.9"
+version = "1.1.0"
 description = "The Python SDK for LatentSense Inc services. www.latentsense.com"
 license = "MIT"
 license-files = ["LICENSE"]
