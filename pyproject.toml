@@ -1,6 +1,6 @@
 [project]
 name = "latentsense-sdk"
-version = "1.1.0"
+version = "1.2.0"
 description = "The Python SDK for LatentSense Inc services. www.latentsense.com"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -9,7 +9,6 @@ requires-python = ">=3.9"
 dependencies = [
     "pydantic >= 2.10.13, < 3",
     "requests >= 2.27.1, < 3",
-    "zstandard >= 0.25.0, < 1",
     "dotenv >= 0.9.0, < 1",
 ]
 

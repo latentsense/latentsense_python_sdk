@@ -19,7 +19,7 @@ from latentsense_sdk.workers.relationships import (
     AiRexMessage,
     RexMessage,
 )
-from latentsense_sdk.results import extract_tar_zst_results
+from latentsense_sdk.results import extract_zip_results
 
 FileInput = Union[
     str,  # content
@@ -326,7 +326,7 @@ class RunsClient(BaseRunsClient):
             file_resp = requests.get(url)
             _raise_for_status(file_resp, f"Downloading results for run {run_id}")
             results.extend(
-                extract_tar_zst_results(file_resp.content, run_id, response_model)
+                extract_zip_results(file_resp.content, run_id, response_model)
             )
         return results
 
