@@ -31,6 +31,11 @@ jobs:
     if: github.ref == 'refs/heads/staging'
     needs: build
     runs-on: ubuntu-latest
+    # Trusted publishing: PyPI accepts this job's OIDC token instead of an API
+    # token. The environment name must match the publisher set up on TestPyPI.
+    environment: testpypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -38,7 +43,6 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true
 
@@ -69,11 +73,13 @@ jobs:
     if: github.ref == 'refs/heads/master' && needs.version.outputs.is_new == 'true'
     needs: [build, version]
     runs-on: ubuntu-latest
+    # The environment name must match the publisher set up on PyPI.
+    environment: pypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
