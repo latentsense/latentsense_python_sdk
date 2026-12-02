@@ -3,3 +3,5 @@
 dist
 dev.md
 .cecli*
+__pycache__/
+*.py[cod]
