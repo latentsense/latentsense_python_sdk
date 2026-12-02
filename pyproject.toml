@@ -22,3 +22,19 @@ documentation = "https://docs.latentsense.com"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[project.optional-dependencies]
+test = [
+    "pytest >= 8",
+    "pytest-asyncio >= 0.23",
+    "responses >= 0.25",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra"
+markers = [
+    "live: calls the real LatentSense API and spends money; skipped unless --run-live is passed",
+]

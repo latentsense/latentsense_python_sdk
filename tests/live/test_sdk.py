@@ -19,6 +19,8 @@ from latentsense_sdk import (
     RunDisplay,
 )
 
+pytestmark = pytest.mark.live
+
 # os.environ["LST_API_BASE_URL"] = "http://localhost:8000"
 # os.environ["LST_PROJECT_ID"] = "proj-456"
 # os.environ["LST_API_KEY"] = "test-api-key"
