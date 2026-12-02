@@ -1,4 +1,4 @@
-# Dependabot opens update PRs weekly; you review and merge them (D2).
+# Dependabot opens update PRs weekly for review.
 version: 2
 updates:
   - package-ecosystem: pip
