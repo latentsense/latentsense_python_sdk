@@ -7,7 +7,11 @@ on:
       - master
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,9 +42,32 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true
 
-  publish-pypi:
+  # Pushes to master publish only when pyproject.toml has a version PyPI doesn't
+  # have yet. Other pushes skip publishing with a notice instead of failing.
+  version:
     if: github.ref == 'refs/heads/master'
-    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      is_new: ${{ steps.check.outputs.is_new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          status=$(curl -s -o /dev/null -w "%{http_code}" "https://pypi.org/pypi/latentsense-sdk/$version/json")
+          if [ "$status" = "200" ]; then
+            echo "::notice::latentsense-sdk $version is already on PyPI, so nothing is published. Bump the version in pyproject.toml to release."
+            echo "is_new=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = "404" ]; then
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::PyPI returned HTTP $status when checking version $version."
+            exit 1
+          fi
+
+  publish-pypi:
+    if: github.ref == 'refs/heads/master' && needs.version.outputs.is_new == 'true'
+    needs: [build, version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
