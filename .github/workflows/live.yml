@@ -1,0 +1,55 @@
+name: Live
+
+# Runs tests/live against the real staging API. These tests call LLMs and are
+# billed to the staging project, so this only runs when started by hand from
+# the Actions tab. Keep inputs small: every test uses a sentence or two.
+on:
+  workflow_dispatch:
+    inputs:
+      select:
+        description: "Optional pytest -k expression, e.g. redact_pii"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 30
+    env:
+      LST_API_BASE_URL: ${{ vars.LST_API_BASE_URL }}
+      LST_PROJECT_ID: ${{ secrets.LST_PROJECT_ID }}
+      LST_API_KEY: ${{ secrets.LST_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[test]"
+      - name: Check configuration
+        run: |
+          for name in LST_API_BASE_URL LST_PROJECT_ID LST_API_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set on the staging environment"
+              exit 1
+            fi
+          done
+      - name: Run live tests
+        working-directory: tests
+        env:
+          SELECT: ${{ inputs.select }}
+        run: |
+          if [ -n "$SELECT" ]; then
+            python -m pytest live --run-live -v -k "$SELECT"
+          else
+            python -m pytest live --run-live -v
+          fi
